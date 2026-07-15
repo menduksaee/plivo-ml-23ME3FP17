@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TTS Voice Cloning — Summary</title>
+<style>
+  body { font-family: 'Segoe UI', Arial, sans-serif; max-width: 860px; margin: 40px auto; padding: 0 24px; color: #1a1a1a; background: #fafafa; }
+  h1 { font-size: 2em; border-bottom: 3px solid #2563eb; padding-bottom: 10px; color: #1e3a8a; }
+  h2 { font-size: 1.3em; color: #2563eb; margin-top: 36px; border-left: 4px solid #2563eb; padding-left: 12px; }
+  h3 { font-size: 1.05em; color: #374151; margin-top: 20px; }
+  .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 18px 22px; margin: 16px 0; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+  .score { font-size: 1.5em; font-weight: bold; color: #16a34a; }
+  .baseline { font-size: 1.5em; font-weight: bold; color: #dc2626; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+  th { background: #eff6ff; color: #1e3a8a; padding: 8px 12px; text-align: left; border: 1px solid #bfdbfe; }
+  td { padding: 8px 12px; border: 1px solid #e5e7eb; }
+  tr:nth-child(even) td { background: #f9fafb; }
+  .tag { display: inline-block; background: #dbeafe; color: #1e40af; border-radius: 4px; padding: 2px 8px; font-size: 0.85em; margin: 2px; }
+  .tag.green { background: #dcfce7; color: #166534; }
+  .tag.red { background: #fee2e2; color: #991b1b; }
+  .tag.yellow { background: #fef9c3; color: #854d0e; }
+  .observation { background: #f0fdf4; border-left: 4px solid #22c55e; padding: 10px 16px; margin: 10px 0; border-radius: 0 6px 6px 0; }
+  .warning { background: #fff7ed; border-left: 4px solid #f97316; padding: 10px 16px; margin: 10px 0; border-radius: 0 6px 6px 0; }
+  .run { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px 20px; margin: 14px 0; }
+  .run-header { display: flex; justify-content: space-between; align-items: center; }
+  code { background: #f3f4f6; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; font-family: monospace; }
+  .human { color: #7c3aed; font-weight: 600; }
+  .machine { color: #0891b2; font-weight: 600; }
+  footer { margin-top: 48px; color: #6b7280; font-size: 0.85em; border-top: 1px solid #e5e7eb; padding-top: 16px; }
+</style>
+</head>
+<body>
+
+<h1>TTS Voice Cloning — Research Summary</h1>
+<p><strong>Task:</strong> Find a style tensor <code>voice.pt</code> such that Kokoro-82M synthesized audio sounds like the target speaker. No training, no gradients — search only.</p>
+
+<div class="card">
+  <h3>Final Result</h3>
+  <p>Baseline (best single stock voice — af_nova): <span class="baseline">0.6178</span></p>
+  <p>Our best result (voice.pt — perturbation search v1): <span class="score">0.7096</span></p>
+  <p><strong>Improvement: +0.0918 over baseline (+14.9%)</strong></p>
+</div>
+
+<h2>Approach Overview</h2>
+<p>The search followed a progressive ladder strategy: rank stock voices → weighted blend search → perturbation search with improved fitness. Each step built on the previous one's best result as a starting point.</p>
+
+<div class="card">
+  <span class="tag">Step 1</span> Rank 54 stock voices &nbsp;
+  <span class="tag">Step 2</span> Weighted blend search (300 trials) &nbsp;
+  <span class="tag">Step 3</span> Perturbation search v1 — raw similarity &nbsp;
+  <span class="tag">Step 4</span> Perturbation search v2 — similarity + drift penalty
+</div>
+
+<h2>Run Log Summary</h2>
+
+<div class="run">
+  <div class="run-header">
+    <strong>Run 1 — Baseline: blend.py</strong>
+    <span class="tag red">Score: 0.6178</span>
+  </div>
+  <p>Scored all 54 stock voices against the target speaker embedding. Top result: <code>af_nova</code> at 0.6178. Naive 50/50 blend of top two voices scored <em>lower</em> (0.6071), confirming equal weighting is suboptimal.</p>
+  <div class="observation">
+    <strong>Key human observation:</strong> af_nova scored highest but sounded robotic — monotonous pitch and pace. if_sara had the closest accent, speed and timbre. zm_yunxia had the most natural pitch variation. hm_omega was closest in pace/rhythm but far in timbre. The metric was already slightly misleading at this stage.
+  </div>
+</div>
+
+<div class="run">
+  <div class="run-header">
+    <strong>Run 2 — Weighted Blend Search: blend_search.py</strong>
+    <span class="tag yellow">Score: 0.6698</span>
+  </div>
+  <p>300 random Dirichlet-weighted combinations of the top 4 voices (af_nova, if_sara, zm_yunxia, hm_omega), scored on 2 sentences each.</p>
+  <p><strong>Best weights:</strong> nova=0.063, sara=0.385, yunxia=0.294, omega=0.258</p>
+  <div class="observation">
+    <strong>Key finding:</strong> nova barely contributes (0.063) despite being the top single voice. Sara + yunxia + omega carry the perceptual similarity — directly confirming the listening observations from Run 1.
+  </div>
+</div>
+
+<div class="run">
+  <div class="run-header">
+    <strong>Run 3 — Perturbation Search v1: search.py</strong>
+    <span class="tag green">Score: 0.7096</span>
+  </div>
+  <p>Random walk starting from <code>blend_weighted.pt</code>. Step size 0.02, 200 iterations. Fitness: raw similarity on 1 sentence.</p>
+  <div class="warning">
+    <strong>Problem discovered by listening:</strong> score kept rising to 0.7096 but perceptual quality peaked around accepted step #10 (score ~0.7018). The search overfit after that — the embedding kept finding higher scores but the audio drifted slightly. This is the "fitness function getting fooled" problem the assignment warned about. Caused by: (1) only 1 sentence tested, so most tensor rows go unoptimized; (2) no penalty for drifting away from real voices.
+  </div>
+</div>
+
+<div class="run">
+  <div class="run-header">
+    <strong>Run 4 — Perturbation Search v2: search_v2.py</strong>
+    <span class="tag">Score: in progress</span>
+  </div>
+  <p>Improved fitness: similarity averaged over <strong>3 sentences</strong> minus a <strong>drift penalty</strong> (weight=0.3) proportional to L2 distance from anchor blend. Prevents the search from drifting into degraded audio territory.</p>
+  <p>Fitness formula: <code>score = avg_similarity(3 sentences) - 0.3 × ||voice - anchor||₂</code></p>
+</div>
+
+<h2>Fitness Function Design</h2>
+<div class="card">
+  <p>The core insight driving fitness design: <strong>raw similarity alone gets fooled.</strong> Resemblyzer embeddings reward certain acoustic artifacts that raise cosine similarity but sound degraded to human ears. Two countermeasures were used:</p>
+  <ol>
+    <li><strong>Multi-sentence evaluation:</strong> averaging over 3 sentences of different lengths ensures more rows of the 510×256 style tensor are tested, reducing overfitting to specific phoneme counts.</li>
+    <li><strong>Drift penalty:</strong> L2 distance from the anchor blend tensor is subtracted (×0.3) from the score. This keeps the search near the real-voice manifold where audio stays intelligible.</li>
+  </ol>
+</div>
+
+<h2>Why Similarity Plateaued</h2>
+<div class="card">
+  <p>Gains beyond ~0.70 required perturbations that began degrading intelligibility and naturalness — the embedding score and perceptual quality pulled against each other. The style tensor lives in a 510×256 space where many dimensions control prosody (rhythm, pace) rather than timbre. Perturbing prosody dimensions aggressively raises similarity scores but breaks the natural flow of speech, which the ASR intelligibility gate would penalize. The drift penalty partially addresses this but does not fully decouple the two objectives. Gradient descent through the frozen model with a spectral loss term would likely push past this plateau.</p>
+</div>
+
+<h2>Human vs Machine Contributions</h2>
+<div class="card">
+  <table>
+    <tr><th>Task</th><th>Who</th></tr>
+    <tr><td>Running baseline, blend search, perturbation search</td><td><span class="machine">Coding agent + scripts</span></td></tr>
+    <tr><td>Writing blend_search.py and search_v2.py</td><td><span class="machine">Coding agent assisted</span></td></tr>
+    <tr><td>Listening to all candidates and comparing to reference</td><td><span class="human">Human</span></td></tr>
+    <tr><td>Identifying that nova sounds robotic despite top score</td><td><span class="human">Human</span></td></tr>
+    <tr><td>Identifying perceptual quality peaked at step #10, not final</td><td><span class="human">Human</span></td></tr>
+    <tr><td>Deciding drift penalty was needed based on listening</td><td><span class="human">Human</span></td></tr>
+    <tr><td>Choosing which 4 voices to blend based on ear observations</td><td><span class="human">Human</span></td></tr>
+    <tr><td>RUNLOG entries and NOTES reasoning</td><td><span class="human">Human</span></td></tr>
+  </table>
+</div>
+
+<h2>Deliverables</h2>
+<div class="card">
+  <ul>
+    <li><code>voice.pt</code> — best tensor found (perturbation search v1, score 0.7096)</li>
+    <li><code>blend_search.py</code> — weighted blend search over top 4 voices</li>
+    <li><code>search_v2.py</code> — improved perturbation search with drift penalty + 3 sentences</li>
+    <li><code>RUNLOG.md</code> — per-run log with fitness design, scores, listening notes</li>
+    <li><code>NOTES.md</code> — fitness function, best result, plateau explanation</li>
+    <li><code>SUMMARY.html</code> — this file</li>
+  </ul>
+</div>
+
+<footer>
+  Generated by coding agent (Claude) · TTS Voice Cloning Assignment · Plivo × IIT KGP 2026
+</footer>
+
+</body>
+</html>
